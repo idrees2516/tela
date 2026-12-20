@@ -6,6 +6,7 @@
 #include "kernels/attn/reuse.h"
 #include "kernels/attn/spark/reblock.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <stdexcept>
 
@@ -57,7 +58,11 @@ SparkOrder order(const plan::Layout& layout) {
 }
 
 std::size_t state_bytes(const plan::Layout& layout, int heads) {
-  return round_up(std::size_t(heads) * layout.rows * sizeof(std::int32_t), 256) +
+  // Flat order table: the former heads-replicated table stored `heads` bit-identical
+  // copies (table[h*rows + r] = engine_row[ord.rows[r]] has no h dependence), so one
+  // rows-length copy carries the whole mapping. `heads` is accepted for API compatibility.
+  (void)heads;
+  return round_up(std::size_t(layout.rows) * sizeof(std::int32_t), 256) +
          round_up(std::size_t(sparse_rows(layout) / attn::tile) * sizeof(std::int32_t), 256) +
          round_up(std::size_t(layout.rows) * sizeof(std::int32_t), 256);
 }
@@ -68,29 +73,33 @@ std::size_t scratch_bytes(const plan::Layout& layout, int heads) {
 }
 
 void begin(const plan::Layout& layout, int heads, void* state, cudaStream_t stream, bool active_samples_only) {
+  (void)heads;  // flat order: no per-head replication anymore
   const SparkOrder ord = order(layout);
-  std::vector<std::int32_t> table(std::size_t(heads) * layout.rows);
-  for (int h = 0; h < heads; ++h)
-    for (int r = 0; r < layout.rows; ++r) table[std::size_t(h) * layout.rows + r] = layout.engine_row[ord.rows[r]];
   const std::vector<std::int32_t> q_samples = samples(layout, active_samples_only);
-  std::vector<std::int32_t> sample_slot(std::size_t(layout.rows), -1);
+  // Pack [table | q_samples | sample_slot] into one staging buffer and issue a single H2D
+  // instead of three pageable copies: one driver call, one staging pass, same byte layout as
+  // state_bytes()/tables() (each region rounded to its own 256-byte quantum).
+  const std::size_t t_quanta = round_up(std::size_t(layout.rows), 64);
+  const std::size_t s_quanta = round_up(q_samples.size(), 64);
+  const std::size_t slot_quanta = round_up(std::size_t(layout.rows), 64);
+  std::vector<std::int32_t> staging(t_quanta + s_quanta + slot_quanta, -1);
+  std::int32_t* const table = staging.data();
+  for (int r = 0; r < layout.rows; ++r)
+    table[r] = layout.engine_row[ord.rows[r]];
+  std::copy(q_samples.begin(), q_samples.end(), staging.data() + t_quanta);
+  std::int32_t* const sample_slot = staging.data() + t_quanta + s_quanta;
   for (int i = 0; i < int(q_samples.size()); ++i) {
-    const int e = layout.engine_row[ord.rows[q_samples[i]]];
+    const int e = layout.engine_row[ord.rows[q_samples[std::size_t(i)]]];
     if (e >= 0 && e < layout.rows) sample_slot[e] = i;
   }
-  auto* at = static_cast<char*>(state);
-  const std::size_t t_bytes = round_up(table.size() * sizeof(std::int32_t), 256);
-  const std::size_t s_bytes = round_up(q_samples.size() * sizeof(std::int32_t), 256);
-  CUDA_CHECK(cudaMemcpyAsync(at, table.data(), table.size() * sizeof(std::int32_t), cudaMemcpyHostToDevice, stream));
-  CUDA_CHECK(cudaMemcpyAsync(at + t_bytes, q_samples.data(), q_samples.size() * sizeof(std::int32_t),
-                             cudaMemcpyHostToDevice, stream));
-  CUDA_CHECK(cudaMemcpyAsync(at + t_bytes + s_bytes, sample_slot.data(), sample_slot.size() * sizeof(std::int32_t),
+  CUDA_CHECK(cudaMemcpyAsync(state, staging.data(), staging.size() * sizeof(std::int32_t),
                              cudaMemcpyHostToDevice, stream));
 }
 
 SparkTables tables(const plan::Layout& layout, int heads, const void* spark_state) {
+  (void)heads;  // flat order table: head replication removed
   const auto* base = static_cast<const char*>(spark_state);
-  const std::size_t t_bytes = round_up(std::size_t(heads) * layout.rows * sizeof(std::int32_t), 256);
+  const std::size_t t_bytes = round_up(std::size_t(layout.rows) * sizeof(std::int32_t), 256);
   const int sparse = sparse_rows(layout);
   const std::size_t s_bytes = round_up(std::size_t(sparse / attn::tile) * sizeof(std::int32_t), 256);
   return {reinterpret_cast<const std::int32_t*>(base),
@@ -120,7 +129,7 @@ attn::Plan make(const Settings& settings, const Position& at, const attn::Rows& 
     throw std::runtime_error("spark plan: reblock workspace overlaps permutations");
   const auto* order = static_cast<const std::int32_t*>(state);
   const auto* q_samples = reinterpret_cast<const std::int32_t*>(
-      static_cast<const char*>(state) + round_up(std::size_t(heads) * layout.rows * sizeof(std::int32_t), 256));
+      static_cast<const char*>(state) + round_up(std::size_t(layout.rows) * sizeof(std::int32_t), 256));
   auto* query_permutation = static_cast<std::int32_t*>(scratch);
   auto* key_permutation = reinterpret_cast<std::int32_t*>(static_cast<char*>(scratch) + perm_stride);
   const attn::Domain domain{.rows = order, .samples = q_samples, .video_tokens = sparse, .heads = heads};

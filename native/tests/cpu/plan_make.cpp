@@ -182,8 +182,10 @@ void test_spark_state_bytes() {
     };
     const int sparse = plan::spark::sparse_rows(lay);
     check::require(sparse == k_guide + video_rows, "spark::sparse_rows counts guide + video");
+    // Flat order table: one rows-length copy (per-head replication removed -- every
+    // head's slice was bit-identical, so the state layout no longer scales with heads).
     const std::size_t expected =
-        round_up(std::size_t(heads) * lay.rows * sizeof(std::int32_t), 256) +
+        round_up(std::size_t(lay.rows) * sizeof(std::int32_t), 256) +
         round_up(std::size_t(sparse / attn::tile) * sizeof(std::int32_t), 256) +
         round_up(std::size_t(lay.rows) * sizeof(std::int32_t), 256);
     check::require(plan::spark::state_bytes(lay, heads) == expected,

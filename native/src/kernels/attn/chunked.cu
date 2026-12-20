@@ -398,7 +398,8 @@ __global__ void __launch_bounds__(warps * 32)
   for (int key = warp; key < tile; key += warps) {
     uint2 vraw = make_uint2(0u, 0u);
     if (key < len) {
-      const int e = dense_order[std::size_t(h) * rows + t0 + key];
+      // Flat rows-length order: the former per-head slices were bit-identical.
+      const int e = dense_order[std::size_t(t0 + key)];
       vraw = *reinterpret_cast<const uint2*>(v_bf16_tmp + (std::size_t(e) * heads + h) * head_dim + 4 * lane);
     }
     *reinterpret_cast<uint2*>(smem.sv + key * head_dim + 4 * lane) = vraw;

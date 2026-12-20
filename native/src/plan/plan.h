@@ -148,6 +148,8 @@ struct SparkOrder {
   int sparse_rows = 0;
 };
 struct SparkTables {
+  // `order` is a flat rows-length engine-row mapping (NOT per-head: every head's
+  // slice was bit-identical by construction, so only one copy is stored/uploaded).
   const std::int32_t* order = nullptr;
   const std::int32_t* q_samples = nullptr;
   const std::int32_t* sample_slot = nullptr;
@@ -171,6 +173,8 @@ attn::Plan make(const Settings& settings, const Position& at, const attn::Rows& 
 std::vector<std::int32_t> spark_samples(const Settings& settings, const plan::Layout& layout, int blocks);
 bool wants_reblock_cache(const Settings& settings) noexcept;
 bool is_dense_step(const Settings& settings, const Position& at);
+// `heads` retained for API compatibility; the stored table is one flat rows-length
+// order followed by one flat rows-length inverse (per-head copies were redundant).
 std::size_t dense_state_bytes(const plan::Layout& layout, int heads);
 
 }

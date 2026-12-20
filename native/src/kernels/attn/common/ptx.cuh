@@ -246,7 +246,7 @@ __device__ __forceinline__ void store_dense_output(const float (&o)[16][4], floa
   }
 #pragma unroll
   for (int rr = 0; rr < 2; ++rr) {
-    const int r = row0 + gid + 8 * rr, e = r < rows ? (order ? order[std::size_t(h) * rows + r] : r) : -1;
+    const int r = row0 + gid + 8 * rr, e = r < rows ? (order ? order[std::size_t(r)] : r) : -1;  // flat rows-length order
     if (e < 0 || e >= queries) continue;
     const float inv = ClampDen ? (1.f / fmaxf(l[rr], 1e-30f)) : (1.f / l[rr]);
     __nv_bfloat16* dst = out + std::size_t(e) * (out_heads * 128) + h * 128 + 2 * t4;

@@ -197,7 +197,10 @@ std::vector<std::int32_t> spark_samples(const Settings& settings, const plan::La
 }
 
 std::size_t dense_state_bytes(const plan::Layout& layout, int heads) {
-  return 2 * std::size_t(heads) * layout.rows * sizeof(std::int32_t);
+  // One flat rows-length order + one flat rows-length inverse (head replication removed:
+  // every per-head copy was bit-identical). `heads` kept for API compatibility.
+  (void)heads;
+  return 2 * std::size_t(layout.rows) * sizeof(std::int32_t);
 }
 
 int warmup_steps(const Settings& settings, int steps) { return int(std::ceil(float(steps) * settings.warmup)); }

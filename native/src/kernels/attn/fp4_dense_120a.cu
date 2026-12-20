@@ -110,7 +110,7 @@ __global__ void __launch_bounds__(k_prep_threads, 4)
   for (int i = 0; i < k_rows_per_warp; ++i) {
     const int r = t * tile + warp * k_rows_per_warp + i;
     if (r < rows) {
-      const int e = order ? order[std::size_t(h) * rows + r] : r;
+      const int e = order ? order[std::size_t(r)] : r;  // flat rows-length order
       if (do_k) {
         float x[4];
         load_head_row(src.k, src.k_norm, src, e, h, lane, x);
@@ -227,7 +227,7 @@ __global__ void __launch_bounds__(k_prep_threads, 4)
     float x[4] = {0.f, 0.f, 0.f, 0.f};
     uint2 vraw = make_uint2(0u, 0u);
     if (r < rows) {
-      const int e = order ? order[std::size_t(h) * rows + r] : r;
+      const int e = order ? order[std::size_t(r)] : r;  // flat rows-length order
       load_head_row(src.k, src.k_norm, src, e, h, lane, x);
       x[0] -= mean.x, x[1] -= mean.y, x[2] -= mean.z, x[3] -= mean.w;
       rotate(x, lane);
@@ -637,7 +637,8 @@ __global__ void __launch_bounds__(Warps * 32, (fp4_min_ctas<PvMode, Warps, Stage
       } else {
 #pragma unroll 1
         for (int i = 0; i < 16; ++i) {
-          const int r = row0 + i, e = r < p.rows ? (p.order ? p.order[std::size_t(h) * p.rows + r] : r) : -1;
+          // Flat rows-length order: the former per-head slices were bit-identical.
+          const int r = row0 + i, e = r < p.rows ? (p.order ? p.order[std::size_t(r)] : r) : -1;
           float x[4] = {0.f, 0.f, 0.f, 0.f};
           const bool live = e >= 0 && e < p.src.queries;
           if (live) {
@@ -820,7 +821,7 @@ __global__ void __launch_bounds__(Warps * 32, (fp4_min_ctas<PvMode, Warps, Stage
       for (int r = 0; r < 2; ++r) {
         const int row = row0 + gid + 8 * r;
         if (row >= p.rows) continue;
-        const int e = p.order ? p.order[std::size_t(h) * p.rows + row] : row;
+        const int e = p.order ? p.order[std::size_t(row)] : row;  // flat rows-length order
         if (e >= p.src.queries) continue;
         const float inv = l[r] > 0.f ? (1.f / l[r]) : 0.f;
         __nv_bfloat16* dst = p.out + (std::size_t(e) * p.out_heads + h) * head_dim;

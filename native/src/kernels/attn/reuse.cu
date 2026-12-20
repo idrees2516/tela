@@ -37,14 +37,15 @@ __global__ void __launch_bounds__(warps * 32)
 }
 
 __global__ void __launch_bounds__(256)
-    compact_perm_kernel(const std::int32_t* key_perm, const std::int32_t* order, int rows, int sparse_rows,
-                        int active_rows, std::int32_t* query_perm) {
+    compact_perm_kernel(const std::int32_t* key_perm, const std::int32_t* order, [[maybe_unused]] int rows,
+                        int sparse_rows, int active_rows, std::int32_t* query_perm) {
   constexpr int threads = 256, nwarps = threads / 32;
   __shared__ int warp_active[nwarps], warp_inactive[nwarps];
   __shared__ int total_active;
   const int h = blockIdx.x, tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
   const std::int32_t* kp = key_perm + std::size_t(h) * sparse_rows;
-  const std::int32_t* ord = order + std::size_t(h) * rows;
+  // Flat rows-length order table: every former per-head slice was bit-identical.
+  const std::int32_t* ord = order;
   std::int32_t* qp = query_perm + std::size_t(h) * sparse_rows;
 
   int count = 0;

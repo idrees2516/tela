@@ -66,9 +66,10 @@ void init_text_tables(Model& model, int n_text, cudaStream_t stream) {
   Buffers& b = model.buffers;
   CUDA_CHECK(cudaMemsetAsync(b.positions, 0, std::size_t(n_text) * 3 * sizeof(double), stream));
   embed::build_rope(b.positions, n_text, model.weights.inv_freq, b.text_rope, stream);
-  std::vector<std::int32_t> order(std::size_t(heads) * n_text);
-  for (int head = 0; head < heads; ++head)
-    std::iota(order.begin() + std::size_t(head) * n_text, order.begin() + std::size_t(head + 1) * n_text, 0);
+  // Flat rows-length identity order: kernels read order[r] directly (the former
+  // per-head replication stored heads bit-identical identity slices).
+  std::vector<std::int32_t> order(std::size_t(n_text));
+  std::iota(order.begin(), order.end(), 0);
   upload(b.text_order, order, stream);
   upload(b.text_range, std::vector<norm::Range>{{0, n_text, 0}}, stream);
 }
@@ -862,7 +863,7 @@ void layout_dit_slots(const Model& model, const DitShape& s, const Request* requ
               setup, head);
   }
   slots.add(b.text_rope, std::size_t(s.text) * 3 * rope_freqs * 4, setup, head);
-  slots.add(b.text_order, std::size_t(heads) * s.text, setup, head);
+  slots.add(b.text_order, std::size_t(s.text), setup, head);  // flat rows-length identity order
   slots.add(b.text_range, 1, setup, head);
   slots.add(b.zeros, hidden, setup, head);
   slots.add(b.ones, hidden, setup, head);

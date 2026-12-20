@@ -65,7 +65,9 @@ __device__ __forceinline__ std::int8_t s8_to_e4m3(std::int8_t q) {
 __device__ __forceinline__ int map_row(int t, const std::int32_t* permutation, const std::int32_t* order, int rows,
                                        int video_tokens, int head) {
   const int s = t < video_tokens ? permutation[std::size_t(head) * video_tokens + t] : t;
-  return order ? order[std::size_t(head) * rows + s] : s;
+  // `order` is a flat rows-length engine-row mapping (per-head copies were removed:
+  // they were bit-identical, so `head*rows` never selected different values).
+  return order ? order[std::size_t(s)] : s;
 }
 
 __device__ __forceinline__ float max_of_block(float x, float* scratch) {

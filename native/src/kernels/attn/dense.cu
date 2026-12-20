@@ -488,7 +488,8 @@ __device__ __forceinline__ bool load_q_stage(const Params& p, unsigned char* sme
     }
   } else {
     for (int i = 0; i < 16; ++i) {
-      const int r = row0 + i, e = r < p.rows ? (p.order ? p.order[std::size_t(h) * p.rows + r] : r) : -1;
+      // Flat rows-length order: the former per-head slices were bit-identical.
+      const int r = row0 + i, e = r < p.rows ? (p.order ? p.order[std::size_t(r)] : r) : -1;
       float x[4] = {0.f, 0.f, 0.f, 0.f};
       if (e >= 0 && e < p.src.queries) {
         any_query = true;

@@ -283,7 +283,7 @@ void run_qkv_chunked_attn(Model& model, const Block& block, const plan::Position
   std::array<std::vector<lora::Factors>, 3> br_sub;
   const attn::Shape dense_shape = attn::pick_shape(precision.dense, gpu::device(model.profile.facts));
   const auto* dense_order = is_dense ? static_cast<const std::int32_t*>(b.plan_state) : nullptr;
-  const auto* dense_inv = is_dense ? (dense_order + std::size_t(heads) * total_rows) : nullptr;
+  const auto* dense_inv = is_dense ? (dense_order + std::size_t(total_rows)) : nullptr;  // flat order | inverse
 
   const bool store_reblock = !is_dense && rb_cache && !want_reuse && attention.reblock_reuse &&
                              at.steps >= warmup + 2 && spark_idx >= 0 && at.step + 1 < at.steps;
@@ -326,7 +326,7 @@ void run_qkv_chunked_attn(Model& model, const Block& block, const plan::Position
     if (is_dense) {
       const attn::chunked::DenseCtx dctx = attn::chunked::dense_begin(
           precision.dense, total_rows, n, g_heads, has_lagged, attn_ws.data,
-          dense_order + std::size_t(h0) * total_rows, dense_inv + std::size_t(h0) * total_rows, block.q_norm,
+          dense_order, dense_inv, block.q_norm,
           block.k_norm, b.rope, eps, b.attn, g_k_mean, g_v_peak, g_v_next, stream, unaliased, heads, h0);
       feed_chunks([&](const attn::chunked::QkvChunkView& qkv, int r0, int len) {
                     attn::chunked::dense_consume_chunk(dctx, qkv, r0, len, stream);
@@ -340,7 +340,7 @@ void run_qkv_chunked_attn(Model& model, const Block& block, const plan::Position
           (want_reuse && rows.reuse != attn::Reuse::load) ? g_key_perm : (query_perm + std::size_t(h0) * st.sparse_rows);
       attn::chunked::SparkCtx sctx = attn::chunked::spark_begin(
           precision.sparse, total_rows, n, g_heads, st.sparse_rows, attention.topk, want_reuse, has_lagged,
-          attn_ws.data, b.attn, st.order + std::size_t(h0) * total_rows, st.q_samples, st.sample_slot,
+          attn_ws.data, b.attn, st.order, st.q_samples, st.sample_slot,
           st.sample_count, g_query_perm, g_key_perm, block.q_norm, block.k_norm, b.rope, eps, g_k_mean, g_v_peak,
           g_v_next, stream, unaliased, heads, h0);
       feed_chunks([&](const attn::chunked::QkvChunkView& qkv, int r0, int len) {
@@ -352,7 +352,7 @@ void run_qkv_chunked_attn(Model& model, const Block& block, const plan::Position
         attn::chunked::spark_even_reblock(sctx, stream);
         if (store_reblock && g == G - 1) rb_cache->store_async(at.block, at.step, key_perm, stream);
         if (rows.reuse == attn::Reuse::load)
-          attn::compact_query_permutation(g_key_perm, st.order + std::size_t(h0) * total_rows, total_rows,
+          attn::compact_query_permutation(g_key_perm, st.order, total_rows,
                                           st.sparse_rows, g_heads, n, g_query_perm, stream);
         else
           sctx.query_perm = g_key_perm;

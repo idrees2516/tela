@@ -93,7 +93,7 @@ __global__ void __launch_bounds__(warps * 32)
   for (int i = 0; i < rows_per_warp; ++i) {
     const int r = t * tile + warp * rows_per_warp + i;
     if (r < rows) {
-      const int e = order ? order[std::size_t(h) * rows + r] : r;
+      const int e = order ? order[std::size_t(r)] : r;  // flat rows-length order
       float x[4];
       load_head_row(src.k, src.k_norm, src, e, h, lane, x);
 #pragma unroll
@@ -193,7 +193,7 @@ __global__ void __launch_bounds__(warps * 32)
     float x[4] = {0.f, 0.f, 0.f, 0.f}, v[4] = {0.f, 0.f, 0.f, 0.f};
     uint2 vraw = make_uint2(0u, 0u);
     if (r < rows) {
-      const int e = order ? order[std::size_t(h) * rows + r] : r;
+      const int e = order ? order[std::size_t(r)] : r;  // flat rows-length order
       load_head_row(src.k, src.k_norm, src, e, h, lane, x);
       x[0] -= mean.x, x[1] -= mean.y, x[2] -= mean.z, x[3] -= mean.w;
       vraw = l2::load_u32x2_cs(src.v + e * kv_stride_of(src) + h * src.head_stride + 4 * lane);
@@ -255,7 +255,7 @@ __global__ void __launch_bounds__(warps * 32, 4)
       const int r = t * tile + warp * rows_per_warp + i;
       float v[4] = {0.f, 0.f, 0.f, 0.f};
       if (r < rows) {
-        const int e = order ? order[std::size_t(h) * rows + r] : r;
+        const int e = order ? order[std::size_t(r)] : r;  // flat rows-length order
         if (do_k) {
           float x[4];
           load_head_row(src.k, src.k_norm, src, e, h, lane, x);
@@ -366,7 +366,7 @@ __global__ void __launch_bounds__(warps * 32)
     float x[4] = {0.f, 0.f, 0.f, 0.f};
     uint2 vraw = make_uint2(0u, 0u);
     if (r < rows) {
-      const int e = order ? order[std::size_t(h) * rows + r] : r;
+      const int e = order ? order[std::size_t(r)] : r;  // flat rows-length order
       load_head_row(src.k, src.k_norm, src, e, h, lane, x);
       x[0] -= mean.x, x[1] -= mean.y, x[2] -= mean.z, x[3] -= mean.w;
       if constexpr (path == Path::mma_fp8) {
