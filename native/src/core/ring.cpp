@@ -200,9 +200,9 @@ Ring::Ring(const Pieces& pieces, int slots, std::byte* device, cudaStream_t comp
         throw std::invalid_argument("Ring: a copy does not fit its slot");
     }
   copy_ = gpu::Stream::create(true, true);
-  copied_.reserve(pieces.copies.size());
-  freed_.reserve(pieces.copies.size());
-  for (std::size_t i = 0; i < pieces.copies.size(); ++i) {
+  copied_.reserve(static_cast<std::size_t>(slots));
+  freed_.reserve(static_cast<std::size_t>(slots));
+  for (int i = 0; i < slots; ++i) {
     copied_.push_back(gpu::Event::create());
     freed_.push_back(gpu::Event::create());
   }
@@ -242,7 +242,9 @@ Ring::~Ring() noexcept {
 }
 
 void Ring::upload_piece(int piece) {
-  if (piece >= window_.slots) freed_[static_cast<std::size_t>(piece - window_.slots)].wait_on(copy_);
+  // The slot's freed event was last recorded by the release of piece - slots, the only
+  // previous user of this slot; waiting on it here also fences the copy behind that release.
+  if (piece >= window_.slots) freed_[static_cast<std::size_t>(window_.slot_of(piece))].wait_on(copy_);
   std::byte* dst = device_ + static_cast<std::size_t>(window_.slot_of(piece)) * pieces_.slot_bytes;
   const auto& copies = pieces_.copies[static_cast<std::size_t>(piece)];
   if (uploader_ && copies.size() > 1) {
@@ -264,7 +266,7 @@ void Ring::upload_piece(int piece) {
       else CUDA_CHECK(cudaMemcpyAsync(dst + copy.offset, copy.host, copy.bytes, cudaMemcpyHostToDevice, copy_));
     }
   }
-  copied_[static_cast<std::size_t>(piece)].record(copy_);
+  copied_[static_cast<std::size_t>(window_.slot_of(piece))].record(copy_);
 }
 
 void Ring::prefetch() {
@@ -294,7 +296,7 @@ const std::byte* Ring::acquire(int piece) {
   if (!feeder_) {
     issue();
     window_.check_acquired(piece);
-    copied_[static_cast<std::size_t>(piece)].wait_on(compute_);
+    copied_[static_cast<std::size_t>(window_.slot_of(piece))].wait_on(compute_);
     return slot(piece);
   }
   if (piece >= window_.released + window_.slots) {
@@ -302,13 +304,13 @@ const std::byte* Ring::acquire(int piece) {
                            std::to_string(piece - window_.slots) + " to be released");
   }
   feeder_->wait_issued(piece);
-  copied_[static_cast<std::size_t>(piece)].wait_on(compute_);
+  copied_[static_cast<std::size_t>(window_.slot_of(piece))].wait_on(compute_);
   return slot(piece);
 }
 
 void Ring::release(int piece) {
   window_.check_release(piece);
-  freed_[static_cast<std::size_t>(piece)].record(compute_);
+  freed_[static_cast<std::size_t>(window_.slot_of(piece))].record(compute_);
   ++window_.released;
   if (!feeder_) {
     issue();
@@ -319,7 +321,7 @@ void Ring::release(int piece) {
 
 void Ring::release_nothrow(int piece) noexcept {
   if (piece != window_.released) return;
-  if (cudaEventRecord(freed_[static_cast<std::size_t>(piece)], compute_) != cudaSuccess) {
+  if (cudaEventRecord(freed_[static_cast<std::size_t>(window_.slot_of(piece))], compute_) != cudaSuccess) {
     (void)cudaGetLastError();
     return;
   }

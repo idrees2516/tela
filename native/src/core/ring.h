@@ -324,6 +324,12 @@ class Ring {
   RingWindow window_;
   std::byte* device_;
   cudaStream_t compute_;
+  // Per-slot timeline events instead of per-piece event pairs: pieces cycle through slots in
+  // strict acquire/release order, so each slot's event only ever advances forward along the
+  // copy/compute timelines. A wait enqueued after `wait_issued(piece)` (or after `issue()` on
+  // the same host thread) therefore always captures a record at or after this piece's own
+  // copy/release, and a record that re-uses an event only happens after the previous wait for
+  // it was already enqueued, so cudaStreamWaitEvent's capture-at-call semantics stay exact.
   std::vector<gpu::Event> copied_, freed_;
   gpu::Stream copy_;
   std::exception_ptr issue_error_;

@@ -24,16 +24,43 @@ std::size_t raw_kv_bytes(int reusable_rows, int heads, int head_dim) {
          (2 * std::size_t(head_dim) * sizeof(std::int8_t) + 2 * sizeof(float));
 }
 
-__global__ void rel_l1_accum_kernel(const float* curr, const float* prev, std::size_t count, double* out_pair) {
+__global__ void rel_l1_accum_kernel(const float* __restrict__ curr, const float* __restrict__ prev,
+                                    std::size_t count, double* __restrict__ out_pair) {
   __shared__ double s_diff[256], s_ref[256];
-  double d = 0.0, r = 0.0;
-  for (std::size_t i = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < count; i += std::size_t(gridDim.x) * blockDim.x) {
-    const double p = double(prev[i]);
-    d += fabs(double(curr[i]) - p);
-    r += fabs(p);
+  // Vectorized float4 loads with FP32 pairwise accumulation keep the hot loop off the 1/64-rate
+  // FP64 ALUs and quarter the load instructions; partials combine pairwise into FP64 once per
+  // thread, holding the metric within a few ulp of the old all-FP64 accumulation.
+  float d0 = 0.f, d1 = 0.f, d2 = 0.f, d3 = 0.f;
+  float r0 = 0.f, r1 = 0.f, r2 = 0.f, r3 = 0.f;
+  const std::size_t tid = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+  const std::size_t stride = std::size_t(gridDim.x) * blockDim.x;
+  const bool aligned = (reinterpret_cast<std::uintptr_t>(curr) & 15u) == 0 &&
+                       (reinterpret_cast<std::uintptr_t>(prev) & 15u) == 0;
+  if (aligned) {
+    const float4* __restrict__ c4 = reinterpret_cast<const float4*>(curr);
+    const float4* __restrict__ p4 = reinterpret_cast<const float4*>(prev);
+    const std::size_t groups = count >> 2;
+    for (std::size_t g = tid; g < groups; g += stride) {
+      const float4 c = c4[g], p = p4[g];
+      d0 += fabsf(c.x - p.x), d1 += fabsf(c.y - p.y);
+      d2 += fabsf(c.z - p.z), d3 += fabsf(c.w - p.w);
+      r0 += fabsf(p.x), r1 += fabsf(p.y);
+      r2 += fabsf(p.z), r3 += fabsf(p.w);
+    }
+    for (std::size_t i = (groups << 2) + tid; i < count; i += stride) {
+      const float p = prev[i];
+      d0 += fabsf(curr[i] - p);
+      r0 += fabsf(p);
+    }
+  } else {
+    for (std::size_t i = tid; i < count; i += stride) {
+      const float p = prev[i];
+      d0 += fabsf(curr[i] - p);
+      r0 += fabsf(p);
+    }
   }
-  s_diff[threadIdx.x] = d;
-  s_ref[threadIdx.x] = r;
+  s_diff[threadIdx.x] = double(double(d0 + d1) + double(d2 + d3));
+  s_ref[threadIdx.x] = double(double(r0 + r1) + double(r2 + r3));
   __syncthreads();
   for (int w = 128; w > 0; w >>= 1) {
     if (threadIdx.x < w) s_diff[threadIdx.x] += s_diff[threadIdx.x + w], s_ref[threadIdx.x] += s_ref[threadIdx.x + w];

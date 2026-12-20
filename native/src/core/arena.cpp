@@ -39,17 +39,18 @@ Placement pack_slots(std::span<const Slot> slots, std::size_t align_bytes) {
 
   Placement result;
   result.offsets.assign(slots.size(), 0);
+  // Sorted-event sweep: `placed` stays sorted by offset, so placing a slot walks the offset
+  // axis once and skips lifetimes that cannot alias with it in O(1); only aliasing rivals
+  // update the running offset. This replaces the old O(n^2 log n) rival scan that materialized
+  // and re-sorted a rivals vector per slot, and keeps the same output layout: the break
+  // condition depends only on the rival's offset, so offset ties cannot change a placement.
+  const auto by_offset = [&](std::size_t a, std::size_t b) { return result.offsets[a] < result.offsets[b]; };
   std::vector<std::size_t> placed;
   placed.reserve(slots.size());
-  std::vector<std::size_t> rivals;
-  rivals.reserve(slots.size());
   for (std::size_t i : order) {
-    rivals.clear();
-    for (std::size_t j : placed)
-      if (is_overlapping(slots[i], slots[j])) rivals.push_back(j);
-    std::sort(rivals.begin(), rivals.end(), [&](std::size_t a, std::size_t b) { return result.offsets[a] < result.offsets[b]; });
     std::size_t offset = 0;
-    for (std::size_t j : rivals) {
+    for (std::size_t j : placed) {
+      if (!is_overlapping(slots[i], slots[j])) continue;
       const std::size_t aligned = align_checked(offset);
       if (slots[i].bytes <= result.offsets[j] && aligned <= result.offsets[j] - slots[i].bytes) break;
       offset = std::max(offset, result.offsets[j] + slots[j].bytes);
@@ -59,7 +60,7 @@ Placement pack_slots(std::span<const Slot> slots, std::size_t align_bytes) {
       throw std::overflow_error("arena::pack_slots: size overflow");
     result.offsets[i] = offset;
     result.peak = std::max(result.peak, offset + slots[i].bytes);
-    placed.push_back(i);
+    placed.insert(std::upper_bound(placed.begin(), placed.end(), i, by_offset), i);
   }
   return result;
 }
